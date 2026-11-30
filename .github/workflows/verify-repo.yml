@@ -1,0 +1,48 @@
+name: Verify analytics artefacts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: portfolio
+          POSTGRES_PASSWORD: portfolio-ci
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned validation tools
+        run: python -m pip install markdown-it-py==4.0.0 openpyxl==3.1.5 sqlglot==27.29.0
+      - name: Validate Markdown, workbooks and SQL structure
+        run: python scripts/verify-repo.py
+      - name: Run the self-contained PostgreSQL example
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d portfolio -v ON_ERROR_STOP=1 \
+            < 05-sql-practice/postgresql-relational-shop/relational-shop.sql
+          result=$(docker exec "$POSTGRES_CONTAINER" psql -U postgres -d portfolio -v ON_ERROR_STOP=1 -Atc "
+            SELECT c.name || ':' || COALESCE(SUM(p.price), 0)
+            FROM customer c
+            LEFT JOIN cart ON cart.customer_id = c.id
+            LEFT JOIN cart_product cp ON cp.cart_id = cart.id
+            LEFT JOIN product p ON p.id = cp.product_id
+            GROUP BY c.id, c.name ORDER BY c.name;")
+          test "$result" = "$(printf 'Customer A:1500\nCustomer B:0')"
