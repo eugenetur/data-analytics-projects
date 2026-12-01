@@ -1,0 +1,2 @@
+# Exclude repository verification tooling from language statistics
+scripts/verify-repo.py linguist-vendored
